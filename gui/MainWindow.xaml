@@ -1,5 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="Zapret" Width="880" Height="640" MinWidth="760" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="#15171B" Foreground="#E8EAED"
         FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -180,6 +181,10 @@
         <Setter.Value>
           <ControlTemplate TargetType="ScrollBar">
             <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.Resources>
+                <!-- Минимальная высота ползунка равна половине этого числа -->
+                <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">72</sys:Double>
+              </Track.Resources>
               <Track.Thumb>
                 <Thumb>
                   <Thumb.Template>
@@ -196,6 +201,24 @@
       </Setter>
     </Style>
 
+    <Style x:Key="Segment" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" Background="Transparent" CornerRadius="5" Padding="16,0"><ContentPresenter VerticalAlignment="Center"/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource Text}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="b" Property="Background" Value="{StaticResource Line}"/>
+                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Input" TargetType="TextBox">
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
       <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
@@ -341,20 +364,81 @@
       <DockPanel x:Name="PageSites" Grid.Row="1" Margin="28,24,28,12" Visibility="Collapsed">
         <StackPanel DockPanel.Dock="Top">
           <TextBlock Style="{StaticResource H1}" Text="Мои сайты"/>
-          <ComboBox x:Name="ListBoxKind" Margin="0,8,0,8" AutomationProperties.Name="Список">
-            <ComboBoxItem Content="Открывать через обход" Tag="list-general-user.txt"/>
-            <ComboBoxItem Content="Не трогать эти сайты" Tag="list-exclude-user.txt"/>
-            <ComboBoxItem Content="Не трогать эти IP-адреса" Tag="ipset-exclude-user.txt"/>
-          </ComboBox>
+          <DockPanel Margin="0,8,0,8">
+            <Border DockPanel.Dock="Right" Background="{StaticResource Field}" CornerRadius="6" Padding="3" Height="36" Margin="8,0,0,0">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="ViewVisual" Style="{StaticResource Segment}" GroupName="ListView" Content="Список" IsChecked="True"/>
+                <RadioButton x:Name="ViewText" Style="{StaticResource Segment}" GroupName="ListView" Content="Текст"/>
+              </StackPanel>
+            </Border>
+            <ComboBox x:Name="ListBoxKind" AutomationProperties.Name="Какой список">
+              <ComboBoxItem Content="Открывать через обход" Tag="list-general-user.txt"/>
+              <ComboBoxItem Content="Не трогать эти сайты" Tag="list-exclude-user.txt"/>
+              <ComboBoxItem Content="Не трогать эти IP-адреса" Tag="ipset-exclude-user.txt"/>
+            </ComboBox>
+          </DockPanel>
           <TextBlock x:Name="ListHint" Style="{StaticResource Hint}" Margin="0,0,0,10"/>
         </StackPanel>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
           <Button x:Name="ListSave" Style="{StaticResource Primary}" Content="Сохранить" IsEnabled="False"/>
+          <Button x:Name="ListRevert" Content="Отменить изменения" Margin="8,0,0,0" Visibility="Collapsed"/>
+          <TextBlock x:Name="ListCount" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
         </DockPanel>
-        <Border Background="{StaticResource Panel}" CornerRadius="8" Padding="10">
-          <TextBox x:Name="ListText" Background="Transparent" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" BorderThickness="0"
-                   AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" AutomationProperties.Name="Записи списка, по одной в строке"/>
-        </Border>
+        <Grid>
+          <DockPanel x:Name="SitesVisual">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+              <Button x:Name="SiteAdd" DockPanel.Dock="Right" Content="Добавить" Margin="8,0,0,0" IsEnabled="False"/>
+              <Grid>
+                <TextBox x:Name="SiteInput" Style="{StaticResource Input}"/>
+                <TextBlock x:Name="SitePlaceholder" Foreground="{StaticResource Muted}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="13,0"/>
+              </Grid>
+            </DockPanel>
+            <Grid>
+              <TextBlock x:Name="SiteEmpty" Style="{StaticResource Hint}" TextAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+              <ItemsControl x:Name="SiteList" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.Template>
+                  <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer x:Name="SiteScroll" CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False"><ItemsPresenter/></ScrollViewer>
+                  </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Background="{StaticResource Panel}" CornerRadius="6" Padding="12,6,6,6" Margin="0,0,6,4">
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="&#xE74D;" FontFamily="Segoe MDL2 Assets" Background="Transparent" Foreground="{StaticResource Muted}"
+                                Padding="10,8" ToolTip="{Binding DeleteLabel}" AutomationProperties.Name="{Binding DeleteLabel}"/>
+                        <Grid DockPanel.Dock="Left" Width="24" Height="24" Margin="0,0,12,0">
+                          <Border x:Name="tile" Background="{Binding Tile}" CornerRadius="5">
+                            <TextBlock x:Name="letter" Text="{Binding Letter}" Foreground="White" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          </Border>
+                          <Image x:Name="pic" Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
+                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </Border>
+                    <DataTemplate.Triggers>
+                      <DataTrigger Binding="{Binding HasIcon}" Value="True">
+                        <Setter TargetName="tile" Property="Background" Value="Transparent"/>
+                        <Setter TargetName="letter" Property="Visibility" Value="Hidden"/>
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding DarkIcon}" Value="True">
+                        <Setter TargetName="tile" Property="Background" Value="{StaticResource Text}"/>
+                        <Setter TargetName="pic" Property="Margin" Value="2"/>
+                      </DataTrigger>
+                    </DataTemplate.Triggers>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+          </DockPanel>
+          <Border x:Name="SitesText" Background="{StaticResource Panel}" CornerRadius="8" Padding="10" Visibility="Collapsed">
+            <TextBox x:Name="ListText" Background="Transparent" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" BorderThickness="0"
+                     AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" AutomationProperties.Name="Записи списка, по одной в строке"/>
+          </Border>
+        </Grid>
       </DockPanel>
 
       <!-- Настройки -->

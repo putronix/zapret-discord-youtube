@@ -17,5 +17,6 @@ powershell -ExecutionPolicy Bypass -File gui\build.ps1
 ## Файлы
 
 - `Core.cs` — запуск winws2, служба, фильтры, тесты, диагностика
+- `Icons.cs` — загрузка и хранение иконок сайтов
 - `App.cs` — поведение окна и значка в трее
 - `MainWindow.xaml` — разметка окна

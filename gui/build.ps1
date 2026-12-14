@@ -15,7 +15,7 @@ $net = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
     "/lib:$net,$net\WPF" `
     /r:PresentationCore.dll /r:PresentationFramework.dll /r:WindowsBase.dll /r:System.Xaml.dll `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll `
-    "$gui\Core.cs" "$gui\App.cs"
+    "$gui\Core.cs" "$gui\Icons.cs" "$gui\App.cs"
 if ($LASTEXITCODE -ne 0) { throw "Сборка не удалась. Если Zapret.exe запущен, закройте его." }
 
 if ($Thumbprint) {

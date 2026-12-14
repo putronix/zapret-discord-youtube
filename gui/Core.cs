@@ -76,6 +76,7 @@ namespace ZapretGui
     {
         public const string ServiceName = "zapret";
         const string StrategyValue = "zapret-discord-youtube";
+        const string Placeholder = "domain.example.abc";
         const string NoneIp = "203.0.113.113/32";
         const string RepoRaw = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/.service/";
         public const string ReleaseUrl = "https://github.com/Flowseal/zapret-discord-youtube/releases/latest";
@@ -316,7 +317,12 @@ namespace ZapretGui
             }
         }
 
-        void StartProcess(string strategy)
+        // Изредка Windows не успевает инициализировать cygwin1.dll, и winws2 падает до начала работы.
+        // Повторный запуск в таком случае помогает.
+        const int DllInitFailed = unchecked((int)0xC0000142);
+        const int StartAttempts = 3;
+
+        void StartProcess(string strategy, int attempt = 1)
         {
             string args = BuildArgs(strategy);
             Stop();
@@ -350,6 +356,11 @@ namespace ZapretGui
             if (p.WaitForExit(1000))
             {
                 p.WaitForExit();
+                if (p.ExitCode == DllInitFailed && attempt < StartAttempts)
+                {
+                    StartProcess(strategy, attempt + 1);
+                    return;
+                }
                 string text;
                 lock (output) text = LastLines(output.ToString(), 3);
                 throw new ZapretException("winws2.exe сразу завершился (код " + p.ExitCode + "). " + text);
@@ -404,6 +415,20 @@ namespace ZapretGui
         }
 
         void StartInstalledService()
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try { TryStartService(); return; }
+                catch (ZapretException)
+                {
+                    if (attempt == StartAttempts) throw;
+                    StopService(ServiceName);
+                    Thread.Sleep(500);
+                }
+            }
+        }
+
+        void TryStartService()
         {
             try
             {
@@ -660,42 +685,55 @@ namespace ZapretGui
             return File.ReadAllText(Lists + file, Encoding.UTF8).TrimEnd();
         }
 
-        /// Сохраняет список, приводя ссылки к доменам. Возвращает сохранённый текст.
+        /// Записи списка без комментариев и служебной заглушки.
+        public static List<string> Entries(string text)
+        {
+            return text.Split('\n').Select(l => l.Trim())
+                .Where(l => l.Length > 0 && !l.StartsWith("#") && l != Placeholder && l != NoneIp).ToList();
+        }
+
+        /// Приводит ссылку к домену или проверяет IP-адрес, в зависимости от списка.
+        public static string Normalize(string file, string raw)
+        {
+            string l = raw.Trim();
+            if (file.StartsWith("list-"))
+            {
+                l = Regex.Replace(l, @"^[a-z][a-z0-9+.\-]*://", "", RegexOptions.IgnoreCase);
+                l = Regex.Replace(l, @"[/?#:].*$", "").ToLowerInvariant();
+                if (l.StartsWith("www.")) l = l.Substring(4);
+                if (l.StartsWith("*.")) l = l.Substring(2);
+                if (!Regex.IsMatch(l, @"^\^?[\w\-]+(\.[\w\-]+)*\.?$"))
+                    throw new ZapretException("Не похоже на адрес сайта: «" + raw.Trim() + "».");
+                return l;
+            }
+            string[] parts = l.Split('/');
+            IPAddress ip;
+            int bits = 0;
+            bool ok = parts.Length <= 2 && IPAddress.TryParse(parts[0], out ip)
+                && (ip.ToString().Contains(":") || parts[0].Split('.').Length == 4)
+                && (parts.Length == 1 || (int.TryParse(parts[1], out bits) && bits >= 0 && bits <= (parts[0].Contains(":") ? 128 : 32)));
+            if (!ok) throw new ZapretException("Не похоже на IP-адрес или подсеть: «" + raw.Trim() + "».");
+            return l;
+        }
+
+        /// Сохраняет список: одна запись в строке, без повторов. Возвращает сохранённый текст.
         public string SaveUserList(string file, string text)
         {
-            bool domains = file.StartsWith("list-");
             var result = new List<string>();
+            var seen = new HashSet<string>();
             foreach (string raw in text.Split('\n'))
             {
                 string l = raw.Trim();
                 if (l.Length == 0) continue;
                 if (!l.StartsWith("#"))
                 {
-                    if (domains)
-                    {
-                        l = Regex.Replace(l, @"^[a-z][a-z0-9+.\-]*://", "", RegexOptions.IgnoreCase);
-                        l = Regex.Replace(l, @"[/?#:].*$", "").ToLowerInvariant();
-                        if (l.StartsWith("www.")) l = l.Substring(4);
-                        if (l.StartsWith("*.")) l = l.Substring(2);
-                        if (!Regex.IsMatch(l, @"^\^?[\w\-]+(\.[\w\-]+)*\.?$"))
-                            throw new ZapretException("Не похоже на адрес сайта: «" + raw.Trim() + "».");
-                    }
-                    else
-                    {
-                        string[] parts = l.Split('/');
-                        IPAddress ip;
-                        int bits = 0;
-                        bool ok = parts.Length <= 2 && IPAddress.TryParse(parts[0], out ip)
-                            && (ip.ToString().Contains(":") || parts[0].Split('.').Length == 4)
-                            && (parts.Length == 1 || (int.TryParse(parts[1], out bits) && bits >= 0 && bits <= (parts[0].Contains(":") ? 128 : 32)));
-                        if (!ok) throw new ZapretException("Не похоже на IP-адрес или подсеть: «" + raw.Trim() + "».");
-                    }
-                    if (result.Contains(l)) continue;
+                    l = Normalize(file, l);
+                    if (!seen.Add(l)) continue;
                 }
                 result.Add(l);
             }
             // Пустой список winws понимает как «все адреса», поэтому пишем заглушку.
-            if (!result.Any(l => !l.StartsWith("#"))) result.Add(domains ? "domain.example.abc" : NoneIp);
+            if (seen.Count == 0) result.Add(file.StartsWith("list-") ? Placeholder : NoneIp);
             string body = string.Join("\r\n", result);
             File.WriteAllText(Lists + file, body + "\r\n", Utf8);
             return body;

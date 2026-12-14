@@ -62,6 +62,8 @@ namespace ZapretGui
         readonly Forms.NotifyIcon tray;
         readonly Forms.ToolStripMenuItem trayToggle;
         readonly ObservableCollection<TestResult> results = new ObservableCollection<TestResult>();
+        readonly ObservableCollection<SiteItem> sites = new ObservableCollection<SiteItem>();
+        readonly IconCache icons;
         readonly Dictionary<string, string> drafts = new Dictionary<string, string>();
         readonly DispatcherTimer timer, messageTimer;
 
@@ -73,7 +75,7 @@ namespace ZapretGui
         Button power, testButton, listSave;
         ComboBox strategyBox, listKind, gameBox, youtubeBox, ipsetBox, fakeDiscord, fakeGame;
         CheckBox autostart, updates;
-        TextBox listText, gameTcp, gameUdp;
+        TextBox listText, siteInput, gameTcp, gameUdp;
         TextBlock statusText, statusHint, testText, message;
 
         T Get<T>(string name) where T : class { return (T)w.FindName(name); }
@@ -81,6 +83,7 @@ namespace ZapretGui
         public MainUi(Zapret zapret)
         {
             z = zapret;
+            icons = new IconCache(z.Utils + "icons");
             using (Stream s = Resource("MainWindow.xaml")) w = (Window)XamlReader.Load(s);
             using (Stream s = Resource("app.ico"))
                 w.Icon = BitmapFrame.Create(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
@@ -91,7 +94,7 @@ namespace ZapretGui
             gameTcp = Get<TextBox>("GameTcp"); gameUdp = Get<TextBox>("GameUdp"); ipsetBox = Get<ComboBox>("IpsetBox");
             fakeDiscord = Get<ComboBox>("FakeDiscord"); fakeGame = Get<ComboBox>("FakeGame");
             autostart = Get<CheckBox>("AutostartBox"); updates = Get<CheckBox>("UpdatesBox");
-            listText = Get<TextBox>("ListText");
+            listText = Get<TextBox>("ListText"); siteInput = Get<TextBox>("SiteInput");
             statusText = Get<TextBlock>("StatusText"); statusHint = Get<TextBlock>("StatusHint");
             testText = Get<TextBlock>("TestText"); message = Get<TextBlock>("MessageText");
 
@@ -216,12 +219,21 @@ namespace ZapretGui
 
             // Мои сайты
             listKind.SelectionChanged += (s, e) => ShowList();
-            listText.TextChanged += (s, e) =>
+            listText.TextChanged += (s, e) => { if (!loading) SetDraft(listText.Text); };
+            Get<RadioButton>("ViewVisual").Checked += (s, e) => ShowListView();
+            Get<RadioButton>("ViewText").Checked += (s, e) => ShowListView();
+            Get<Button>("ListRevert").Click += (s, e) => { drafts.Remove(TagOf(listKind)); ShowList(); Say("Изменения отменены."); };
+            var siteList = Get<ItemsControl>("SiteList");
+            siteList.ItemsSource = sites;
+            siteList.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, e) =>
             {
-                if (loading) return;
-                drafts[TagOf(listKind)] = listText.Text;
-                listSave.IsEnabled = !busy;
-            };
+                if (!(e.OriginalSource is Button)) return;      // у полосы прокрутки свои кнопки
+                var item = ((Button)e.OriginalSource).DataContext as SiteItem;
+                if (item != null) RemoveSite(item.Name);
+            }));
+            siteInput.TextChanged += (s, e) => ShowSites();
+            siteInput.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) AddSites(); };
+            Get<Button>("SiteAdd").Click += (s, e) => AddSites();
             listSave.Click += (s, e) => SaveList();
 
             // Настройки
@@ -289,14 +301,19 @@ namespace ZapretGui
         {
             foreach (string p in new[] { "Home", "Test", "Sites", "Settings", "Diag" })
                 Get<FrameworkElement>("Page" + p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
-            if (page == "Sites" && listKind.SelectedIndex < 0) listKind.SelectedIndex = 0;
+            if (page == "Sites")
+            {
+                icons.ForgetFailures();
+                if (listKind.SelectedIndex < 0) listKind.SelectedIndex = 0;
+                else LoadIcons();
+            }
             if (page == "Diag" && !diagnosed && !busy) Diagnose();
         }
 
         // ---------- Выполнение операций ----------
 
         /// Выполняет работу в фоне, блокируя управление. После неё поля перечитываются с диска.
-        async void Run(string text, Action work, Action success)
+        async void Run(string text, Action work, Action success, Action always = null)
         {
             if (busy) { LoadSettings(); ShowState(); return; }
             SetBusy(true);
@@ -309,6 +326,7 @@ namespace ZapretGui
             LoadSettings();
             ShowState();
             if (exiting) return;
+            if (always != null) always();
             if (error != null) ShowError(error);
             else
             {
@@ -326,7 +344,7 @@ namespace ZapretGui
                 c.IsEnabled = !value;
             testButton.IsEnabled = !value || testCancel != null;
             Get<ItemsControl>("TestList").IsEnabled = !value;
-            listSave.IsEnabled = !value && listKind.SelectedItem != null && drafts.ContainsKey(TagOf(listKind));
+            Get<DockPanel>("PageSites").IsEnabled = !value;
             trayToggle.Enabled = !value;
         }
 
@@ -443,30 +461,162 @@ namespace ZapretGui
 
         // ---------- Списки ----------
 
+        // Оба вида показывают один и тот же черновик. Текстовое поле хранит его целиком, вместе с комментариями.
+
         void ShowList()
         {
-            string file = TagOf(listKind);
+            string file = TagOf(listKind), draft;
             loading = true;
-            string draft;
-            bool dirty = drafts.TryGetValue(file, out draft);
-            listText.Text = dirty ? draft : z.ReadUserList(file);
+            listText.Text = drafts.TryGetValue(file, out draft) ? draft : z.ReadUserList(file);
+            siteInput.Text = "";
             loading = false;
-            listSave.IsEnabled = dirty && !busy;
-            Get<TextBlock>("ListHint").Text =
-                file == "list-general-user.txt" ? "По одному сайту в строке, например example.com. Поддомены добавятся сами. Discord, YouTube и другие популярные сайты уже есть в основном списке."
-                : file == "list-exclude-user.txt" ? "По одному сайту в строке. Добавьте сюда сайты, которые перестали открываться из-за обхода."
-                : "По одному адресу или подсети в строке, например 192.0.2.0/24.";
+            Get<TextBlock>("SitePlaceholder").Text = file.StartsWith("list-") ? "Найти или добавить сайт" : "Найти или добавить IP-адрес";
+            System.Windows.Automation.AutomationProperties.SetName(siteInput, Get<TextBlock>("SitePlaceholder").Text);
+            ShowHint();
+            ShowDraftState();
+            ShowSites();
+        }
+
+        void ShowHint()
+        {
+            string file = TagOf(listKind);
+            bool text = Get<RadioButton>("ViewText").IsChecked == true;
+            Get<TextBlock>("ListHint").Text = (text ? "Каждая запись с новой строки. " : "") + (
+                file == "list-general-user.txt" ? "Поддомены добавятся сами. Discord, YouTube и другие популярные сайты уже есть в основном списке."
+                : file == "list-exclude-user.txt" ? "Добавьте сюда сайты, которые перестали открываться из-за обхода."
+                : "Адрес или подсеть, например 192.0.2.0/24.");
+        }
+
+        void ShowListView()
+        {
+            ShowHint();
+            bool text = Get<RadioButton>("ViewText").IsChecked == true;
+            Get<FrameworkElement>("SitesText").Visibility = text ? Visibility.Visible : Visibility.Collapsed;
+            Get<FrameworkElement>("SitesVisual").Visibility = text ? Visibility.Collapsed : Visibility.Visible;
+            if (!text) ShowSites();
+        }
+
+        void SetDraft(string text)
+        {
+            string file = TagOf(listKind);
+            if (Same(text, z.ReadUserList(file))) drafts.Remove(file);
+            else drafts[file] = text;
+            ShowDraftState();
+        }
+
+        static bool Same(string a, string b) { return a.Replace("\r", "").TrimEnd() == b.Replace("\r", "").TrimEnd(); }
+
+        void ShowDraftState()
+        {
+            bool dirty = drafts.ContainsKey(TagOf(listKind));
+            listSave.IsEnabled = dirty;
+            Get<Button>("ListRevert").Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("ListCount").Text = "Записей: " + Zapret.Entries(listText.Text).Distinct().Count();
+        }
+
+        void ShowSites()
+        {
+            if (loading || listKind.SelectedItem == null) return;
+            string query = siteInput.Text.Trim();
+            Get<Button>("SiteAdd").IsEnabled = query.Length > 0;
+            Get<TextBlock>("SitePlaceholder").Visibility = siteInput.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+            // Ссылку ищем по домену, который из неё получится
+            string find = query;
+            if (query.Contains("/")) try { find = Zapret.Normalize(TagOf(listKind), query); } catch (ZapretException) { }
+            List<string> all = Zapret.Entries(listText.Text).Distinct().ToList();
+            List<string> shown = all.Where(n => n.IndexOf(find, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            if (!shown.SequenceEqual(sites.Select(i => i.Name)))
+            {
+                var old = sites.ToDictionary(i => i.Name);
+                // При удалении одной записи список не пересоздаётся, чтобы не сбилась прокрутка
+                var keep = new HashSet<string>(shown);
+                for (int i = sites.Count - 1; i >= 0; i--) if (!keep.Contains(sites[i].Name)) sites.RemoveAt(i);
+                if (!shown.SequenceEqual(sites.Select(i => i.Name)))
+                {
+                    sites.Clear();
+                    foreach (string n in shown)
+                    {
+                        SiteItem item;
+                        sites.Add(old.TryGetValue(n, out item) ? item : new SiteItem(n));
+                    }
+                }
+            }
+            var empty = Get<TextBlock>("SiteEmpty");
+            empty.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            empty.Text = all.Count == 0 ? "Список пуст." : "В списке такого нет. Нажмите «Добавить».";
+            LoadIcons();
+        }
+
+        async void LoadIcons()
+        {
+            if (listKind.SelectedItem == null || !TagOf(listKind).StartsWith("list-")
+                || Get<FrameworkElement>("PageSites").Visibility != Visibility.Visible) return;
+            // Сначала раздаём все запросы, затем ставим иконки по мере готовности
+            var pending = sites.Where(i => !i.HasIcon).Select(i => SetIcon(i, icons.Get(i.Name))).ToList();
+            await Task.WhenAll(pending);
+        }
+
+        static async Task SetIcon(SiteItem item, Task<ImageSource> load)
+        {
+            ImageSource icon = await load;
+            if (icon != null && !item.HasIcon) item.Icon = icon;
+        }
+
+        // Меняем текст черновика, а список строится из него
+        void EditText(string text)
+        {
+            loading = true;
+            listText.Text = text;
+            loading = false;
+            SetDraft(text);
+            ShowSites();
+        }
+
+        void AddSites()
+        {
+            string file = TagOf(listKind);
+            var added = new List<string>();
+            var have = new HashSet<string>(Zapret.Entries(listText.Text));
+            string[] parts = siteInput.Text.Split(new[] { ' ', ',', ';', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return;
+            try
+            {
+                foreach (string p in parts)
+                {
+                    string n = Zapret.Normalize(file, p);
+                    if (file.StartsWith("list-") && !n.Contains(".")) throw new ZapretException("Укажите адрес целиком, например " + n + ".com.");
+                    if (have.Add(n)) added.Add(n);
+                }
+            }
+            catch (ZapretException e) { ShowError(e); return; }
+            if (added.Count == 0) { Say(parts.Length == 1 ? "Этот адрес уже есть в списке." : "Все эти адреса уже есть в списке."); return; }
+
+            if (file.StartsWith("list-")) foreach (string n in added.Take(10)) icons.Get(n, true);
+
+            // Новые записи сверху, чтобы их было сразу видно
+            loading = true;
+            siteInput.Text = "";
+            loading = false;
+            EditText(string.Join("\r\n", added) + "\r\n" + listText.Text);
+            var scroll = (ScrollViewer)Get<ItemsControl>("SiteList").Template.FindName("SiteScroll", Get<ItemsControl>("SiteList"));
+            if (scroll != null) scroll.ScrollToTop();
+            siteInput.Focus();
+            Say((added.Count == 1 ? "Добавлено: " + added[0] : "Добавлено записей: " + added.Count) + ". Нажмите «Сохранить», чтобы применить.");
+        }
+
+        void RemoveSite(string name)
+        {
+            EditText(string.Join("\r\n", listText.Text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Trim() != name)));
+            Say("Удалено: " + name + ". Нажмите «Сохранить», чтобы применить.");
         }
 
         void SaveList()
         {
             string file = TagOf(listKind), text = listText.Text, name = Strategy;
-            Run("Сохраняю…", () => { z.SaveUserList(file, text); z.Apply(name); }, () =>
-            {
-                drafts.Remove(file);
-                ShowList();
-                Say("Список сохранён.");
-            });
+            bool saved = false;
+            Run("Сохраняю…", () => { z.SaveUserList(file, text); saved = true; z.Apply(name); }, () => Say("Список сохранён."),
+                () => { if (saved) { drafts.Remove(file); ShowList(); } });
         }
 
         // ---------- Прочее ----------
@@ -554,6 +704,11 @@ namespace ZapretGui
         async void Exit()
         {
             if (exiting) return;
+            if (drafts.Count > 0)
+            {
+                ShowWindow();
+                if (!Confirm("В «Моих сайтах» есть несохранённые изменения. Выйти без сохранения?")) return;
+            }
             exiting = true;
             timer.Stop();
             if (testCancel != null) CancelTest();
