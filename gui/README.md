@@ -20,3 +20,4 @@ powershell -ExecutionPolicy Bypass -File gui\build.ps1
 - `Icons.cs` — загрузка и хранение иконок сайтов
 - `App.cs` — поведение окна и значка в трее
 - `MainWindow.xaml` — разметка окна
+- `logo/` — логотип: `logo.svg`, `logo-1024.png` и `mark.py`, который собирает из геометрии знака `app.ico` (нужен Python с Pillow)

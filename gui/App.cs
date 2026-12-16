@@ -15,6 +15,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Shapes = System.Windows.Shapes;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
@@ -70,6 +72,7 @@ namespace ZapretGui
         bool loading;        // идёт заполнение полей из кода, события игнорируем
         bool busy, exiting, refreshing, trayHintShown, diagnosed;
         ZapretState state = new ZapretState();
+        bool? markShown;     // какое состояние сейчас показывает знак Z вокруг кнопки
         CancellationTokenSource testCancel;
 
         Button power, testButton, listSave;
@@ -86,7 +89,12 @@ namespace ZapretGui
             icons = new IconCache(z.Utils + "icons");
             using (Stream s = Resource("MainWindow.xaml")) w = (Window)XamlReader.Load(s);
             using (Stream s = Resource("app.ico"))
-                w.Icon = BitmapFrame.Create(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            {
+                var frames = new IconBitmapDecoder(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames;
+                w.Icon = frames.OrderByDescending(f => f.PixelWidth).First();
+                // В панели знак шириной 28: берём кадр 64, он чётко уменьшается при любом масштабе экрана
+                Get<Image>("BrandMark").Source = frames.Where(f => f.PixelWidth >= 56).OrderBy(f => f.PixelWidth).First();
+            }
 
             power = Get<Button>("PowerButton"); testButton = Get<Button>("TestButton"); listSave = Get<Button>("ListSave");
             strategyBox = Get<ComboBox>("StrategyBox"); listKind = Get<ComboBox>("ListBoxKind");
@@ -363,6 +371,12 @@ namespace ZapretGui
         void ShowState()
         {
             power.Tag = state.Running ? "on" : "off";
+            if (markShown != state.Running)
+            {
+                // При запуске программы знак просто стоит на месте, анимация — только на переключение
+                AnimateMark(state.Running, markShown == null);
+                markShown = state.Running;
+            }
             loading = true;
             autostart.IsChecked = state.ServiceInstalled;
             loading = false;
@@ -380,6 +394,68 @@ namespace ZapretGui
             else if (state.ServiceInstalled) statusHint.Text = "Работает как служба, окно можно закрыть.";
             else if (z.OwnsProcess) statusHint.Text = "При закрытии окна программа останется в трее.";
             else statusHint.Text = "Запущен не из этой программы, например через .bat.";
+        }
+
+        // ---------- Знак Z вокруг кнопки ----------
+
+        const double MarkShift = 56;          // на сколько разнесены половины Z до смыкания, в единицах знака 512×512
+        const double MarkRest = 0.4;          // насколько заметен знак, пока обход работает
+
+        void AnimateMark(bool on, bool instant)
+        {
+            var mark = Get<FrameworkElement>("ZMark");
+            var halves = new[] { Get<Shapes.Path>("ZTop"), Get<Shapes.Path>("ZBottom") };
+            var walls = new UIElement[] { Get<Shapes.Path>("ZWallLeft"), Get<Shapes.Path>("ZWallRight") };
+            // Верхняя половина приезжает справа сверху, нижняя слева снизу — вдоль диагонали Z
+            double[] dirX = { MarkShift, -MarkShift }, dirY = { -MarkShift, MarkShift };
+
+            if (instant || !SystemParameters.ClientAreaAnimation)   // анимации выключены в Windows
+            {
+                mark.BeginAnimation(UIElement.OpacityProperty, null);
+                mark.Opacity = on ? MarkRest : 0;
+                for (int i = 0; i < 2; i++)
+                {
+                    var t = (TranslateTransform)halves[i].RenderTransform;
+                    t.BeginAnimation(TranslateTransform.XProperty, null); t.BeginAnimation(TranslateTransform.YProperty, null);
+                    t.X = 0; t.Y = 0;
+                    halves[i].BeginAnimation(UIElement.OpacityProperty, null); halves[i].Opacity = 1;
+                }
+                foreach (var wall in walls) { wall.BeginAnimation(UIElement.OpacityProperty, null); wall.Opacity = 1; }
+                return;
+            }
+
+            if (on)
+            {
+                // Половины съезжаются с лёгким «щелчком» в конце, стена проявляется первой, затем знак притухает
+                var close = TimeSpan.FromMilliseconds(620);
+                var snap = new BackEase { Amplitude = 0.3, EasingMode = EasingMode.EaseOut };
+                for (int i = 0; i < 2; i++)
+                {
+                    var t = (TranslateTransform)halves[i].RenderTransform;
+                    t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(dirX[i], 0, close) { EasingFunction = snap, BeginTime = TimeSpan.FromMilliseconds(120) });
+                    t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(dirY[i], 0, close) { EasingFunction = snap, BeginTime = TimeSpan.FromMilliseconds(120) });
+                    halves[i].BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(360)) { BeginTime = TimeSpan.FromMilliseconds(120) });
+                }
+                foreach (var wall in walls) wall.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)));
+                var fade = new DoubleAnimationUsingKeyFrames();
+                fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160))));
+                fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1300))));
+                fade.KeyFrames.Add(new EasingDoubleKeyFrame(MarkRest, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(2200)), new SineEase()));
+                mark.BeginAnimation(UIElement.OpacityProperty, fade);
+            }
+            else
+            {
+                // Выключение: половины расходятся и тают
+                var part = TimeSpan.FromMilliseconds(380);
+                var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+                for (int i = 0; i < 2; i++)
+                {
+                    var t = (TranslateTransform)halves[i].RenderTransform;
+                    t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(dirX[i], part) { EasingFunction = ease });
+                    t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(dirY[i], part) { EasingFunction = ease });
+                }
+                mark.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, part));
+            }
         }
 
         void Toggle()

@@ -260,7 +260,10 @@
 
     <DockPanel Background="{StaticResource Panel}">
       <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="24,0,0,18"/>
-      <TextBlock DockPanel.Dock="Top" Text="Zapret" FontSize="20" FontWeight="SemiBold" Margin="24,22,0,20"/>
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="22,20,0,18">
+        <Image x:Name="BrandMark" Width="28" Height="28" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Логотип Zapret"/>
+        <TextBlock Text="Zapret" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </StackPanel>
       <StackPanel Margin="12,0">
         <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" Tag="&#xE80F;" Content="Главная" IsChecked="True"/>
         <RadioButton x:Name="NavTest" Style="{StaticResource Nav}" Tag="&#xE721;" Content="Подбор"/>
@@ -283,8 +286,19 @@
       <!-- Главная -->
       <ScrollViewer x:Name="PageHome" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
         <StackPanel Margin="28,36,28,20" MaxWidth="520">
-          <Button x:Name="PowerButton" Style="{StaticResource Power}" HorizontalAlignment="Center" AutomationProperties.Name="Включить или выключить обход"/>
-          <TextBlock x:Name="StatusText" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,20,0,4"/>
+          <!-- Знак Z вокруг кнопки: при включении его половины смыкаются (анимация в App.cs) -->
+          <Grid Width="148" Height="148" HorizontalAlignment="Center">
+            <Viewbox x:Name="ZMark" Width="340" Height="340" Margin="-96" IsHitTestVisible="False" Opacity="0">
+              <Canvas Width="512" Height="512">
+                <Path x:Name="ZWallLeft" Data="M88.0,240.0 L182.0,240.0 L166.0,272.0 L88.0,272.0 Z" Fill="{StaticResource Accent}"/>
+                <Path x:Name="ZWallRight" Data="M424.0,272.0 L330.0,272.0 L346.0,240.0 L424.0,240.0 Z" Fill="{StaticResource Accent}"/>
+                <Path x:Name="ZTop" Data="M85.0,124.0 L428.5,124.0 L365.5,172.0 L317.7,238.1 L280.8,201.2 L310.0,172.0 L152.5,172.0 Z" Fill="{StaticResource Accent}"><Path.RenderTransform><TranslateTransform/></Path.RenderTransform></Path>
+                <Path x:Name="ZBottom" Data="M427.0,388.0 L83.5,388.0 L146.5,340.0 L194.3,273.9 L231.2,310.8 L202.0,340.0 L359.5,340.0 Z" Fill="{StaticResource Accent}"><Path.RenderTransform><TranslateTransform/></Path.RenderTransform></Path>
+              </Canvas>
+            </Viewbox>
+            <Button x:Name="PowerButton" Style="{StaticResource Power}" AutomationProperties.Name="Включить или выключить обход"/>
+          </Grid>
+          <TextBlock x:Name="StatusText" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,40,0,4"/>
           <TextBlock x:Name="StatusHint" Style="{StaticResource Hint}" TextAlignment="Center" Margin="0,0,0,28"/>
           <Border Style="{StaticResource Row}">
             <StackPanel>
